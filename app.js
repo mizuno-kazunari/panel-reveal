@@ -78,9 +78,11 @@ document.documentElement.style.setProperty("--glass", 'url("' + makeGlass() + '"
 
 // ---------- state ----------
 function freshCells(n) { return Array.from({ length: n }, () => ({ durable: false, hit: false, hitImage: null })); }
-function defaults() { return { rows: 5, cols: 7, gap: 4, gapColor: "#ffffff", base: null, baseW: 0, baseH: 0, aspect: "16:9", panel: null, panelFit: "cover", cells: freshCells(35), progress: [] }; }
+function defaults() { return { rows: 5, cols: 7, gap: 4, gapColor: "#ffffff", base: null, baseW: 0, baseH: 0, aspect: "16:9", panel: null, panelFit: "cover", panelStyle: "color", panelColor: "#3a3d42", showNumbers: true, numberColor: "#ffffff", numberScale: 50, fontFamily: "", fontData: null, fontName: "", fontBold: false, outlineColor: "#000000", outlineWidth: 0, cells: freshCells(35), progress: [] }; }
 let cfg = defaults();
-let mode = "edit";
+const PAGE = document.body.dataset.page === "play" ? "play" : "settings";
+let mode = PAGE === "play" ? "play" : "edit";
+let hasConfig = false;
 let selected = -1;
 let pendingHit = -1;
 const imgCache = new Map();
@@ -89,14 +91,26 @@ function loadImg(src) {
   return new Promise((res) => { const im = new Image(); im.onload = () => { imgCache.set(src, im); res(im); }; im.onerror = () => res(null); im.src = src; });
 }
 
-function status(msg, warn) { const s = $("status"); s.textContent = msg || ""; s.classList.toggle("warn", !!warn); }
+function status(msg, warn) { const s = $("status"); if (!s) return; s.textContent = msg || ""; s.classList.toggle("warn", !!warn); }
 
 // ---------- persistence ----------
 let saveTimer = null;
+function readStored() { try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } }
+let resetProgress = new Set();
+// settings page: keep the play progress that the play page saved meanwhile (except cells whose settings changed here)
+function mergedForSave() {
+  if (PAGE !== "settings") return cfg;
+  const st = readStored(); if (!st) return cfg;
+  const n = normalize(st);
+  const out = Object.assign({}, cfg);
+  if (n.rows === cfg.rows && n.cols === cfg.cols) out.progress = cfg.progress.map((p, i) => resetProgress.has(i) ? p : n.progress[i]);
+  resetProgress = new Set();
+  return out;
+}
 function save(now) {
   clearTimeout(saveTimer);
   const doSave = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(cfg)); status("自動保存しました（" + new Date().toLocaleTimeString("ja-JP") + "）"); }
+    try { const m = mergedForSave(); localStorage.setItem(KEY, JSON.stringify(m)); if (PAGE === "settings") cfg.progress = m.progress.slice(); hasConfig = true; status("自動保存しました（" + new Date().toLocaleTimeString("ja-JP") + "）"); }
     catch (e) {
       status("⚠ ブラウザの保存容量がいっぱいで自動保存できませんでした。画像を小さくするか、「JSONで書き出す」で保存してください。", true);
     }
@@ -108,7 +122,7 @@ function load() {
     const raw = localStorage.getItem(KEY);
     if (!raw) return;
     const o = JSON.parse(raw);
-    cfg = normalize(o);
+    cfg = normalize(o); hasConfig = true;
   } catch (e) { console.warn(e); }
 }
 function normalize(o) {
@@ -119,6 +133,10 @@ function normalize(o) {
   const n = c.rows * c.cols;
   const cells = Array.isArray(c.cells) ? c.cells : [];
   c.cells = Array.from({ length: n }, (_, i) => { const x = cells[i] || {}; return { durable: !!x.durable, hit: !!x.hit, hitImage: typeof x.hitImage === "string" ? x.hitImage : null }; });
+  if (!["color", "glass", "image"].includes(c.panelStyle)) c.panelStyle = "color";
+  c.numberScale = clampInt(c.numberScale, 10, 100, 50);
+  c.outlineWidth = clampInt(c.outlineWidth, 0, 30, 0);
+  c.showNumbers = c.showNumbers !== false;
   c.progress = Array.from({ length: n }, (_, i) => clampInt((c.progress || [])[i], 0, 2, 0));
   return c;
 }
@@ -166,11 +184,30 @@ function layout() {
   const bw = board.clientWidth, bh = board.clientHeight;
   document.documentElement.style.setProperty("--bw", bw + "px");
   document.documentElement.style.setProperty("--bh", bh + "px");
-  board.style.setProperty("--gap", cfg.gapColor);
+  board.style.setProperty("--gap", "#000");
   const g = cfg.gap * Math.max(0.5, bw / 1280); // scale gap with board size
   const cw = (bw - g * (cfg.cols + 1)) / cfg.cols, ch = (bh - g * (cfg.rows + 1)) / cfg.rows;
   geo = { bw, bh, g, cw, ch };
+  drawLines();
   placeCells();
+}
+// grid lines as the topmost layer: above panels, cracks, numbers, prize images and base
+function drawLines() {
+  const { bw, bh, g, cw, ch } = geo;
+  const ll = $("lineLayer");
+  if (!(g > 0)) { ll.style.backgroundImage = "none"; return; }
+  const c = cfg.gapColor || "#ffffff";
+  const px = (v) => (Math.round(v * 100) / 100) + "px";
+  const imgs = [], sizes = [], pos = [];
+  const add = (w, h, x, y) => { imgs.push("linear-gradient(" + c + "," + c + ")"); sizes.push(w + " " + h); pos.push(x + " " + y); };
+  add("100%", px(g), "0", "0"); add("100%", px(g), "0", "100%");
+  add(px(g), "100%", "0", "0"); add(px(g), "100%", "100%", "0");
+  for (let i = 1; i < cfg.cols; i++) add(px(g), "100%", px(i * (cw + g)), "0");
+  for (let j = 1; j < cfg.rows; j++) add("100%", px(g), "0", px(j * (ch + g)));
+  ll.style.backgroundImage = imgs.join(",");
+  ll.style.backgroundSize = sizes.join(",");
+  ll.style.backgroundPosition = pos.join(",");
+  ll.style.backgroundRepeat = "no-repeat";
 }
 function cellRect(i) {
   const r = Math.floor(i / cfg.cols), c = i % cfg.cols;
@@ -189,7 +226,7 @@ function build() {
     $("hitLayer").appendChild(hit);
 
     const p = document.createElement("div"); p.className = "cell panel"; p.dataset.i = i;
-    p.innerHTML = crackSVG(i + 1);
+    p.innerHTML = crackSVG(i + 1) + '<span class="num"></span>';
     p.addEventListener("click", () => onCellClick(i, false));
     p.addEventListener("contextmenu", (e) => { e.preventDefault(); onCellClick(i, true); });
     $("panelLayer").appendChild(p);
@@ -204,11 +241,44 @@ function build() {
   layout();
   refreshAll();
 }
-function refreshAll() { for (let i = 0; i < cfg.cells.length; i++) refreshCell(i); applyPanelLook(); updateInfo(); }
+function refreshAll() { for (let i = 0; i < cfg.cells.length; i++) refreshCell(i); applyPanelLook(); updateInfo(); updateObsSize(); }
+function numLabel(i) { const n = cfg.rows * cfg.cols; return String(i + 1).padStart(n > 99 ? 3 : 2, "0"); }
+function fontStack() {
+  const custom = cfg.fontData ? '"PanelRevealCustom", ' : "";
+  const fam = (cfg.fontFamily || "").trim();
+  return custom + (fam ? fam : '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif');
+}
+let fontLoadedKey = null;
+function ensureFont() {
+  if (!cfg.fontData) { fontLoadedKey = null; return; }
+  if (fontLoadedKey === cfg.fontData) return;
+  fontLoadedKey = cfg.fontData;
+  try {
+    const ff = new FontFace("PanelRevealCustom", 'url("' + cfg.fontData + '")');
+    ff.load().then(f => { document.fonts.add(f); applyPanelLook(); }).catch(() => { if (PAGE === "settings") status("⚠ フォントファイルを読み込めませんでした。", true); });
+  } catch (e) { /* FontFace unsupported */ }
+}
 function applyPanelLook() {
-  document.querySelectorAll(".panel").forEach(p => {
-    p.classList.toggle("custom-board", !!cfg.panel && cfg.panelFit === "cover");
-    p.classList.toggle("custom-tile", !!cfg.panel && cfg.panelFit === "tile");
+  ensureFont();
+  const style = cfg.panelStyle === "image" && !cfg.panel ? "color" : cfg.panelStyle;
+  document.querySelectorAll(".panel").forEach((p, i) => {
+    p.classList.toggle("custom-board", style === "image" && cfg.panelFit === "cover");
+    p.classList.toggle("custom-tile", style === "image" && cfg.panelFit === "tile");
+    p.classList.toggle("glass", style === "glass");
+    p.style.backgroundColor = cfg.panelColor || "#3a3d42";
+    const num = p.querySelector(".num");
+    if (num && geo) {
+      num.textContent = numLabel(i);
+      num.style.display = cfg.showNumbers ? "" : "none";
+      num.style.color = cfg.numberColor || "#ffffff";
+      num.style.fontFamily = fontStack();
+      num.style.fontWeight = cfg.fontBold ? "bold" : "normal";
+      const fs = Math.min(geo.cw, geo.ch) * (cfg.numberScale || 50) / 100;
+      num.style.fontSize = fs + "px";
+      const ow = (cfg.outlineWidth || 0) * geo.bw / 1920;
+      if (ow > 0) { num.style.webkitTextStroke = (ow * 2) + "px " + (cfg.outlineColor || "#000000"); num.style.paintOrder = "stroke fill"; }
+      else { num.style.webkitTextStroke = ""; }
+    }
     if (cfg.panel) {
       document.documentElement.style.setProperty("--panelimg", 'url("' + cfg.panel + '")');
       const rc = cellRect(+p.dataset.i);
@@ -266,7 +336,7 @@ function onCellClick(i, right) {
   let t = tool();
   if (right) t = t === "hit" ? "durable" : "hit";
   const c = cfg.cells[i];
-  if (t === "durable") { c.durable = !c.durable; cfg.progress[i] = 0; }
+  if (t === "durable") { c.durable = !c.durable; cfg.progress[i] = 0; resetProgress.add(i); }
   else {
     if (!c.hit) { c.hit = true; if (!c.hitImage) pickHitImage(i); }
     else pickHitImage(i); // already hit: change image / remove
@@ -274,16 +344,31 @@ function onCellClick(i, right) {
   for (let k = 0; k < cfg.cells.length; k++) refreshCell(k);
   updateInfo(); save();
 }
+function syncFromStorage() {
+  const st = readStored(); if (!st) return false;
+  const n = normalize(st);
+  const changedShape = n.rows !== cfg.rows || n.cols !== cfg.cols;
+  cfg = n; hasConfig = true;
+  return changedShape;
+}
 function playClick(i) {
+  if (syncFromStorage() || $("panelLayer").children.length !== cfg.cells.length) { build(); updateHint(); }
+  if (!cfg.cells[i]) return;
   const c = cfg.cells[i], need = c.durable ? 2 : 1;
   if ((cfg.progress[i] || 0) >= need) return;
   cfg.progress[i] = (cfg.progress[i] || 0) + 1;
-  refreshCell(i); save();
+  refreshCell(i);
+  try {
+    const st = readStored(); const n = st ? normalize(st) : cfg;
+    if (n.rows === cfg.rows && n.cols === cfg.cols) { n.progress = cfg.progress.slice(); localStorage.setItem(KEY, JSON.stringify(n)); }
+    else localStorage.setItem(KEY, JSON.stringify(cfg));
+  } catch (e) { /* ignore */ }
 }
 function pickHitImage(i) { pendingHit = i; const f = $("hitFile"); f.value = ""; f.click(); }
 
 function updateInfo() {
   const el = $("cellInfo");
+  if (!el) return;
   if (selected < 0 || selected >= cfg.cells.length) { el.textContent = "マスをクリックすると、ここに設定が出ます。"; return; }
   const c = cfg.cells[selected];
   const r = Math.floor(selected / cfg.cols) + 1, col = selected % cfg.cols + 1;
@@ -294,95 +379,214 @@ function updateInfo() {
     (c.hit ? '<button data-act="img">当たり画像を選ぶ</button><button data-act="unhit">当たりを外す</button>' : '<button data-act="hit">当たりにする</button>') +
     '</div>';
 }
-$("cellInfo").addEventListener("click", (e) => {
-  const a = e.target.dataset && e.target.dataset.act; if (!a || selected < 0) return;
-  const c = cfg.cells[selected];
-  if (a === "dur") { c.durable = !c.durable; cfg.progress[selected] = 0; }
-  if (a === "hit") { c.hit = true; if (!c.hitImage) pickHitImage(selected); }
-  if (a === "img") pickHitImage(selected);
-  if (a === "unhit") { c.hit = false; c.hitImage = null; }
-  refreshCell(selected); updateInfo(); save();
-});
+// ---------- settings page controls ----------
+function on(id, ev, fn) { const el = $(id); if (el) el.addEventListener(ev, fn); }
 
-$("hitFile").addEventListener("change", async (e) => {
-  const f = e.target.files[0]; const i = pendingHit; if (!f || i < 0) return;
-  try {
-    const r = await readImageFile(f, 800, true);
-    cfg.cells[i].hitImage = r.src; cfg.cells[i].hit = true;
-    refreshCell(i); updateInfo(); save();
-  } catch (err) { status("⚠ 画像を読み込めませんでした。", true); }
-});
+if (PAGE === "settings") {
+  $("cellInfo").addEventListener("click", (e) => {
+    const a = e.target.dataset && e.target.dataset.act; if (!a || selected < 0) return;
+    const c = cfg.cells[selected];
+    if (a === "dur") { c.durable = !c.durable; cfg.progress[selected] = 0; resetProgress.add(selected); }
+    if (a === "hit") { c.hit = true; if (!c.hitImage) pickHitImage(selected); }
+    if (a === "img") pickHitImage(selected);
+    if (a === "unhit") { c.hit = false; c.hitImage = null; }
+    refreshCell(selected); updateInfo(); save();
+  });
 
-// ---------- controls ----------
-$("baseFile").addEventListener("change", async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  try {
-    const r = await readImageFile(f, 2560, false);
-    cfg.base = r.src;
-    if (r.w) { cfg.baseW = r.w; cfg.baseH = r.h; } else { const im = await loadImg(r.src); cfg.baseW = im ? im.naturalWidth : 0; cfg.baseH = im ? im.naturalHeight : 0; }
-    build(); save(true);
-  } catch (err) { status("⚠ 画像を読み込めませんでした。", true); }
-  e.target.value = "";
-});
-$("clearBase").onclick = () => { cfg.base = null; cfg.baseW = cfg.baseH = 0; build(); save(); };
-$("aspect").onchange = (e) => { cfg.aspect = e.target.value; layout(); save(); };
+  $("hitFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; const i = pendingHit; if (!f || i < 0) return;
+    try {
+      const r = await readImageFile(f, 800, true);
+      cfg.cells[i].hitImage = r.src; cfg.cells[i].hit = true;
+      refreshCell(i); updateInfo(); save();
+    } catch (err) { status("⚠ 画像を読み込めませんでした。", true); }
+  });
 
-$("applyGrid").onclick = () => {
-  cfg.rows = clampInt($("rows").value, 1, 40, cfg.rows); cfg.cols = clampInt($("cols").value, 1, 40, cfg.cols);
-  $("rows").value = cfg.rows; $("cols").value = cfg.cols;
-  cfg.cells = freshCells(cfg.rows * cfg.cols); cfg.progress = cfg.cells.map(() => 0); selected = -1;
-  build(); save();
-};
-$("gap").oninput = (e) => { cfg.gap = +e.target.value; $("gapVal").textContent = cfg.gap; layout(); save(); };
-$("gapColor").oninput = (e) => { cfg.gapColor = e.target.value; layout(); save(); };
+  $("baseFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const r = await readImageFile(f, 2560, false);
+      cfg.base = r.src;
+      if (r.w) { cfg.baseW = r.w; cfg.baseH = r.h; } else { const im = await loadImg(r.src); cfg.baseW = im ? im.naturalWidth : 0; cfg.baseH = im ? im.naturalHeight : 0; }
+      build(); save(true);
+    } catch (err) { status("⚠ 画像を読み込めませんでした。", true); }
+    e.target.value = "";
+  });
+  $("clearBase").onclick = () => { cfg.base = null; cfg.baseW = cfg.baseH = 0; build(); save(); };
+  $("aspect").onchange = (e) => { cfg.aspect = e.target.value; layout(); save(); };
 
-$("panelFile").addEventListener("change", async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  try { const r = await readImageFile(f, 2560, true); cfg.panel = r.src; build(); save(true); }
-  catch (err) { status("⚠ 画像を読み込めませんでした。", true); }
-  e.target.value = "";
-});
-$("clearPanel").onclick = () => { cfg.panel = null; applyPanelLook(); save(); };
-$("panelFit").onchange = (e) => { cfg.panelFit = e.target.value; applyPanelLook(); save(); };
+  $("applyGrid").onclick = () => {
+    cfg.rows = clampInt($("rows").value, 1, 40, cfg.rows); cfg.cols = clampInt($("cols").value, 1, 40, cfg.cols);
+    $("rows").value = cfg.rows; $("cols").value = cfg.cols;
+    cfg.cells = freshCells(cfg.rows * cfg.cols); cfg.progress = cfg.cells.map(() => 0); selected = -1;
+    cfg.cells.forEach((_, i) => resetProgress.add(i));
+    build(); save();
+  };
+  $("gap").oninput = (e) => { cfg.gap = +e.target.value; $("gapVal").textContent = cfg.gap; layout(); save(); };
+  $("gapColor").oninput = (e) => { cfg.gapColor = e.target.value; layout(); save(); };
 
-document.querySelectorAll("[data-bulk]").forEach(b => b.onclick = () => {
-  const k = b.dataset.bulk;
-  cfg.cells.forEach((c, i) => { if (k === "normal") { c.durable = false; cfg.progress[i] = 0; } if (k === "durable") { c.durable = true; cfg.progress[i] = 0; } if (k === "clearhit") { c.hit = false; c.hitImage = null; } });
-  refreshAll(); save();
-});
+  $("panelStyle").onchange = (e) => { cfg.panelStyle = e.target.value; applyPanelLook(); save(); };
+  $("panelColor").oninput = (e) => { cfg.panelColor = e.target.value; applyPanelLook(); save(); };
+  $("panelFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const r = await readImageFile(f, 2560, true); cfg.panel = r.src; cfg.panelStyle = "image"; syncInputs(); build(); save(true); }
+    catch (err) { status("⚠ 画像を読み込めませんでした。", true); }
+    e.target.value = "";
+  });
+  $("clearPanel").onclick = () => { cfg.panel = null; if (cfg.panelStyle === "image") cfg.panelStyle = "color"; syncInputs(); applyPanelLook(); save(); };
+  $("panelFit").onchange = (e) => { cfg.panelFit = e.target.value; applyPanelLook(); save(); };
 
-function setMode(m) {
-  mode = m; document.body.classList.toggle("edit", m === "edit"); document.body.classList.toggle("play", m === "play");
-  requestAnimationFrame(() => { layout(); });
+  $("showNumbers").onchange = (e) => { cfg.showNumbers = e.target.checked; applyPanelLook(); save(); };
+  $("numberColor").oninput = (e) => { cfg.numberColor = e.target.value; applyPanelLook(); save(); };
+  $("numberScale").oninput = (e) => { cfg.numberScale = +e.target.value; $("numberScaleVal").textContent = cfg.numberScale; applyPanelLook(); save(); };
+  $("fontPreset").onchange = (e) => { if (!e.target.value) return; cfg.fontFamily = e.target.value; $("fontFamily").value = cfg.fontFamily; applyPanelLook(); save(); };
+  $("fontFamily").oninput = (e) => { cfg.fontFamily = e.target.value; applyPanelLook(); save(); };
+  $("fontBold").onchange = (e) => { cfg.fontBold = e.target.checked; applyPanelLook(); save(); };
+  $("outlineColor").oninput = (e) => { cfg.outlineColor = e.target.value; applyPanelLook(); save(); };
+  $("outlineWidth").oninput = (e) => { cfg.outlineWidth = clampInt(e.target.value, 0, 30, 0); applyPanelLook(); save(); };
+  $("fontFile").addEventListener("change", (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const fr = new FileReader();
+    fr.onload = async () => {
+      try { const ff = new FontFace("PanelRevealCheck", 'url("' + fr.result + '")'); await ff.load(); }
+      catch (err) { status("⚠ このフォントファイルは読み込めませんでした。", true); return; }
+      cfg.fontData = fr.result; cfg.fontName = f.name; fontLoadedKey = null;
+      syncInputs(); applyPanelLook(); save(true);
+    };
+    fr.readAsDataURL(f); e.target.value = "";
+  });
+  $("clearFont").onclick = () => { cfg.fontData = null; cfg.fontName = ""; syncInputs(); applyPanelLook(); save(); };
+
+  document.querySelectorAll("[data-bulk]").forEach(b => b.onclick = () => {
+    const k = b.dataset.bulk;
+    cfg.cells.forEach((c, i) => { if (k === "normal") { c.durable = false; cfg.progress[i] = 0; resetProgress.add(i); } if (k === "durable") { c.durable = true; cfg.progress[i] = 0; resetProgress.add(i); } if (k === "clearhit") { c.hit = false; c.hitImage = null; } });
+    refreshAll(); save();
+  });
+
+  $("exportBtn").onclick = () => {
+    const blob = new Blob([JSON.stringify(Object.assign({ app: "panel-reveal", version: 2 }, mergedForSave()), null, 1)], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    const d = new Date(), z = (n) => String(n).padStart(2, "0");
+    a.download = "panel-reveal_" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "_" + z(d.getHours()) + z(d.getMinutes()) + ".json";
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  $("importFile").addEventListener("change", (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    importJsonFile(f, (ok) => { if (ok) { selected = -1; status("JSONを読み込みました。"); } else status("⚠ JSONを読み込めませんでした。ファイルを確認してください。", true); });
+    e.target.value = "";
+  });
+  $("resetAll").onclick = () => { if (!confirm("設定と画像をすべて消して初期状態に戻しますか？")) return; cfg = defaults(); selected = -1; cfg.cells.forEach((_, i) => resetProgress.add(i)); syncInputs(); build(); save(true); };
+
+  $("hideControls").onchange = updatePlayUrl;
+  $("copyUrl").onclick = () => copyText($("playUrl").value, "本番ページのURLをコピーしました。");
+  $("copySize").onclick = () => copyText($("obsW").textContent + "x" + $("obsH").textContent, "サイズをコピーしました。");
+  $("sizeMode").onchange = () => { sizeMode = $("sizeMode").value; if (sizeMode === "h") sizeVal = 1080; if (sizeMode === "w") sizeVal = 1920; $("sizeVal").value = sizeVal; updateObsSize(); saveSizePref(); };
+  $("sizeVal").oninput = () => { sizeVal = clampInt($("sizeVal").value, 16, 8192, sizeVal); updateObsSize(); saveSizePref(); };
+
+  window.addEventListener("storage", (e) => {
+    if (e.key !== KEY || !e.newValue) return;
+    try { const n = normalize(JSON.parse(e.newValue)); cfg.progress = n.progress.slice(); } catch (err) {}
+  });
 }
-$("toPlay").onclick = () => setMode("play");
-$("toEdit").onclick = () => setMode("edit");
-$("closeAll").onclick = () => { cfg.progress = cfg.cells.map(() => 0); refreshAll(); save(); };
 
-$("exportBtn").onclick = () => {
-  const blob = new Blob([JSON.stringify(Object.assign({ app: "panel-reveal", version: 1 }, cfg), null, 1)], { type: "application/json" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-  const d = new Date(), z = (n) => String(n).padStart(2, "0");
-  a.download = "panel-reveal_" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "_" + z(d.getHours()) + z(d.getMinutes()) + ".json";
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-};
-$("importFile").addEventListener("change", (e) => {
-  const f = e.target.files[0]; if (!f) return;
+function importJsonFile(f, cb) {
   const fr = new FileReader();
   fr.onload = () => {
-    try { cfg = normalize(JSON.parse(fr.result)); selected = -1; syncInputs(); build(); save(true); status("JSONを読み込みました。"); }
-    catch (err) { status("⚠ JSONを読み込めませんでした。ファイルを確認してください。", true); }
+    let ok = false;
+    try {
+      const o = JSON.parse(fr.result);
+      if (!o || typeof o !== "object" || (!Array.isArray(o.cells) && !o.rows)) throw new Error("bad");
+      cfg = normalize(o); hasConfig = true; ok = true;
+      syncInputs(); build();
+      try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) { if (PAGE === "settings") status("⚠ ブラウザの保存容量がいっぱいで自動保存できませんでした。", true); }
+    } catch (err) { ok = false; }
+    if (cb) cb(ok);
   };
-  fr.readAsText(f); e.target.value = "";
-});
-$("resetAll").onclick = () => { if (!confirm("設定と画像をすべて消して初期状態に戻しますか？")) return; cfg = defaults(); selected = -1; syncInputs(); build(); save(true); };
+  fr.onerror = () => cb && cb(false);
+  fr.readAsText(f);
+}
+
+// ---------- OBS size / play URL (settings) ----------
+let sizeMode = "fit", sizeVal = 1080;
+const SIZE_KEY = "panel-reveal-obssize-v1";
+function saveSizePref() { try { localStorage.setItem(SIZE_KEY, JSON.stringify({ sizeMode, sizeVal })); } catch (e) {} }
+function loadSizePref() { try { const o = JSON.parse(localStorage.getItem(SIZE_KEY) || "null"); if (o) { sizeMode = o.sizeMode || "fit"; sizeVal = clampInt(o.sizeVal, 16, 8192, 1080); } } catch (e) {} }
+function obsSize() {
+  const ar = aspect();
+  let w, h;
+  if (sizeMode === "h") { h = sizeVal; w = Math.round(h * ar); }
+  else if (sizeMode === "w") { w = sizeVal; h = Math.round(w / ar); }
+  else if (ar >= 1920 / 1080) { w = 1920; h = Math.round(1920 / ar); }
+  else { h = 1080; w = Math.round(1080 * ar); }
+  return [Math.max(1, w), Math.max(1, h)];
+}
+function updateObsSize() {
+  if (PAGE !== "settings" || !$("obsW")) return;
+  const [w, h] = obsSize();
+  $("obsW").textContent = w; $("obsH").textContent = h;
+  $("sizeVal").hidden = sizeMode === "fit";
+  const src = cfg.base && cfg.baseW ? "下地画像（" + cfg.baseW + "×" + cfg.baseH + "）" : "下地なし時の形 " + cfg.aspect;
+  $("obsNote").textContent = src + " の比率に合わせたサイズです。OBSのブラウザソースの幅・高さにこの値を入れると、余白なしでぴったり表示されます。";
+}
+function playUrl() {
+  const u = new URL("play.html", location.href);
+  if ($("hideControls") && $("hideControls").checked) u.searchParams.set("controls", "0");
+  return u.href;
+}
+function updatePlayUrl() { if (!$("playUrl")) return; const u = playUrl(); $("playUrl").value = u; $("openPlay").href = u; }
+async function copyText(t, ok) {
+  try { await navigator.clipboard.writeText(t); status(ok); }
+  catch (e) { const inp = $("playUrl"); inp.select(); try { document.execCommand("copy"); status(ok); } catch (e2) { status("コピーできませんでした。欄の文字を選択してコピーしてください。", true); } }
+}
+
+// ---------- play page ----------
+function updateHint() { if (PAGE === "play") document.body.classList.toggle("noconfig", !hasConfig); }
+let dropTimer = null;
+function dropMsg(t) { const el = $("dropMsg"); if (!el) return; el.textContent = t; el.style.display = "block"; clearTimeout(dropTimer); dropTimer = setTimeout(() => { el.style.display = "none"; }, 3000); }
+if (PAGE === "play") {
+  const q = new URLSearchParams(location.search);
+  if (q.get("controls") === "0") document.body.classList.add("nocontrols");
+  $("closeAll").onclick = () => {
+    syncFromStorage();
+    cfg.progress = cfg.cells.map(() => 0); build();
+    try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {}
+  };
+  $("playImport").addEventListener("change", (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    importJsonFile(f, (ok) => { updateHint(); dropMsg(ok ? "設定を読み込みました。" : "JSONを読み込めませんでした。"); });
+    e.target.value = "";
+  });
+  window.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragover"); });
+  window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dragover"); });
+  window.addEventListener("drop", (e) => {
+    e.preventDefault(); document.body.classList.remove("dragover");
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    importJsonFile(f, (ok) => { updateHint(); dropMsg(ok ? "設定を読み込みました。" : "JSONファイルを読み込めませんでした。"); });
+  });
+  window.addEventListener("storage", (e) => {
+    if (e.key !== KEY) return;
+    if (e.newValue === null) { hasConfig = false; cfg = defaults(); build(); updateHint(); return; }
+    try { cfg = normalize(JSON.parse(e.newValue)); hasConfig = true; build(); updateHint(); } catch (err) {}
+  });
+}
 
 function syncInputs() {
+  if (PAGE !== "settings") return;
   $("rows").value = cfg.rows; $("cols").value = cfg.cols; $("gap").value = cfg.gap; $("gapVal").textContent = cfg.gap;
   $("gapColor").value = cfg.gapColor; $("aspect").value = cfg.aspect; $("panelFit").value = cfg.panelFit;
+  $("panelStyle").value = cfg.panelStyle; $("panelColor").value = cfg.panelColor || "#3a3d42";
+  $("showNumbers").checked = cfg.showNumbers; $("numberColor").value = cfg.numberColor || "#ffffff";
+  $("numberScale").value = cfg.numberScale; $("numberScaleVal").textContent = cfg.numberScale;
+  $("fontFamily").value = cfg.fontFamily || ""; $("fontBold").checked = !!cfg.fontBold;
+  $("outlineColor").value = cfg.outlineColor || "#000000"; $("outlineWidth").value = cfg.outlineWidth || 0;
+  $("fontInfo").textContent = "読み込んだフォント：" + (cfg.fontData ? (cfg.fontName || "あり") : "なし");
+  $("sizeMode").value = sizeMode; $("sizeVal").value = sizeVal;
+  updatePlayUrl(); updateObsSize();
 }
 
 window.addEventListener("resize", () => layout());
-load(); syncInputs(); build();
+if (PAGE === "settings") loadSizePref();
+load(); syncInputs(); build(); updateHint();
 window.__panelReveal = { get cfg() { return cfg; }, get geo() { return geo; } };
 })();

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>パネルめくりボード 本番</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="play" data-page="play">
+<div id="app">
+  <main id="stage">
+    <div id="board">
+      <div id="baseLayer"></div>
+      <div id="hitLayer"></div>
+      <div id="panelLayer"></div>
+      <div id="badgeLayer"></div>
+      <div id="lineLayer"></div>
+    </div>
+    <div id="playControls">
+      <button id="closeAll">全部閉じる</button>
+      <label class="filebtn" id="loadLabel">読み込み<input type="file" id="playImport" accept="application/json,.json"></label>
+    </div>
+    <div id="hint">
+      <p><b>設定がまだ読み込まれていません</b></p>
+      <p>設定ページで「JSONで書き出す」したファイルを、この画面にドラッグ＆ドロップしてください。<br>
+      （左下の「読み込み」からも選べます。OBSのブラウザソースでは「対話」ウィンドウを使ってください）</p>
+      <p class="sub">同じブラウザの設定ページで保存した内容は自動で表示されます。</p>
+    </div>
+    <div id="dropMsg"></div>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

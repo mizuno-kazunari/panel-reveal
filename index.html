@@ -4,13 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>パネルめくりボード</title>
+<title>パネルめくりボード 設定</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body class="edit">
+<body class="edit" data-page="settings">
 <div id="app">
   <aside id="sidebar">
-    <h1>パネルめくりボード</h1>
+    <h1>パネルめくりボード <small>設定</small></h1>
 
     <section>
       <h2>1. 下地画像</h2>
@@ -40,14 +40,49 @@
 
     <section>
       <h2>3. パネルの見た目</h2>
+      <label class="row">パネルの種類
+        <select id="panelStyle">
+          <option value="color">単色（色を指定）</option>
+          <option value="glass">すりガラス模様</option>
+          <option value="image">画像</option>
+        </select>
+      </label>
+      <label class="row">パネルの色 <input type="color" id="panelColor" value="#3a3d42"></label>
       <label class="filebtn">パネル画像を選ぶ<input type="file" id="panelFile" accept="image/*"></label>
-      <button id="clearPanel" class="small">標準（すりガラス）に戻す</button>
+      <button id="clearPanel" class="small">パネル画像を外す</button>
       <label class="row">画像の並べ方
         <select id="panelFit">
           <option value="cover">ボード全体に1枚</option>
           <option value="tile">マスごとに1枚</option>
         </select>
       </label>
+    </section>
+
+    <section>
+      <h2>番号</h2>
+      <label class="row"><input type="checkbox" id="showNumbers" checked> パネルに番号（01, 02…）を表示する</label>
+      <label class="row">番号の色 <input type="color" id="numberColor" value="#ffffff"></label>
+      <label class="row">番号の大きさ <input type="range" id="numberScale" min="20" max="100" value="50"><span id="numberScaleVal">50</span>%</label>
+      <label class="row">フォント
+        <select id="fontPreset">
+          <option value="">（プリセットから選ぶ）</option>
+          <option value='"Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif'>ゴシック体</option>
+          <option value='"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", serif'>明朝体</option>
+          <option value='"Arial Black", "Impact", sans-serif'>Arial Black</option>
+          <option value='"Impact", sans-serif'>Impact</option>
+          <option value='"Arial", sans-serif'>Arial</option>
+          <option value='"Verdana", sans-serif'>Verdana</option>
+          <option value='"Georgia", serif'>Georgia</option>
+          <option value='"Courier New", monospace'>Courier New</option>
+        </select>
+      </label>
+      <label class="row">フォント名 <input type="text" id="fontFamily" placeholder="例：Panda Bakery"></label>
+      <p class="note">PCに入っているフォント名を入力できます（パンダベーカリーなど）。</p>
+      <label class="filebtn">フォントファイルを読み込む<input type="file" id="fontFile" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"></label>
+      <button id="clearFont" class="small">読み込んだフォントを外す</button>
+      <p class="note" id="fontInfo">読み込んだフォント：なし</p>
+      <label class="row"><input type="checkbox" id="fontBold"> 太字</label>
+      <label class="row">縁取りの色 <input type="color" id="outlineColor" value="#000000"> 太さ <input type="number" id="outlineWidth" min="0" max="30" value="0"> px（1920幅の時）</label>
     </section>
 
     <section>
@@ -79,7 +114,29 @@
       <button id="resetAll" class="small danger">すべて初期状態に戻す</button>
     </section>
 
-    <button id="toPlay" class="primary">▶ 本番モードへ</button>
+    <section>
+      <h2>6. 本番ページ</h2>
+      <a id="openPlay" class="primary" href="play.html" target="_blank" rel="noopener">▶ 本番ページを新しいタブで開く</a>
+      <div class="row"><input type="text" id="playUrl" readonly><button id="copyUrl" class="small">URLをコピー</button></div>
+      <label class="row"><input type="checkbox" id="hideControls"> 本番ページの「全部閉じる」を隠す（?controls=0）</label>
+
+      <h2 style="margin-top:12px">OBSブラウザソースのおすすめサイズ</h2>
+      <label class="row">サイズの決め方
+        <select id="sizeMode">
+          <option value="fit">1920×1080 に収める</option>
+          <option value="h">高さを指定</option>
+          <option value="w">幅を指定</option>
+        </select>
+        <input type="number" id="sizeVal" min="16" max="8192" value="1080" hidden>
+      </label>
+      <p class="obssize">幅 <b id="obsW">1920</b> × 高さ <b id="obsH">1080</b> px <button id="copySize" class="small">サイズをコピー</button></p>
+      <p class="note" id="obsNote"></p>
+      <ul class="note">
+        <li>同じブラウザで開いた本番ページには、ここでの変更がすぐに反映されます。</li>
+        <li>OBSのブラウザソースはChromeとは保存場所が別なので、Chromeの設定は自動では届きません。「JSONで書き出す」で保存したファイルを、OBSの「対話」ウィンドウで本番ページにドラッグ＆ドロップするか、左下の「読み込み」から選んでください。</li>
+        <li>OBSの中でパネルをクリックするにも「対話」ウィンドウが必要です。Chromeで開いた本番ページのウィンドウをOBSで取り込む方法もあります。</li>
+      </ul>
+    </section>
     <p id="status" class="status"></p>
   </aside>
 
@@ -89,10 +146,7 @@
       <div id="hitLayer"></div>
       <div id="panelLayer"></div>
       <div id="badgeLayer"></div>
-    </div>
-    <div id="playControls">
-      <button id="closeAll">全部閉じる</button>
-      <button id="toEdit">⚙ 設定モード</button>
+      <div id="lineLayer"></div>
     </div>
   </main>
 </div>
