@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>パネルめくりボード 設定</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=5d7e02bd6d">
 </head>
 <body class="edit" data-page="settings">
 <div id="app">
@@ -135,6 +135,8 @@
       <h2 style="margin-top:12px">OBS用ファイル（ローカルファイル）</h2>
       <button id="exportObs" class="primary obs">⬇ OBS用HTMLを書き出す</button>
       <label class="row"><input type="checkbox" id="hideObsControls"> 書き出すファイルの「全部閉じる」を隠す</label>
+      <p id="exportMsg" class="exportmsg" hidden></p>
+      <a id="exportLink" class="small" hidden>ダウンロードされない場合はここをクリック</a>
       <ol class="note steps">
         <li>書き出したHTMLファイルをOBSのブラウザソースで「ローカルファイル」にチェックを入れて選びます。</li>
         <li>幅・高さは上のおすすめサイズにします。</li>
@@ -162,6 +164,7 @@
   </main>
 </div>
 <input type="file" id="hitFile" accept="image/*" hidden>
-<script src="app.js"></script>
+<script src="obs-bundle.js?v=5d7e02bd6d"></script>
+<script src="app.js?v=5d7e02bd6d"></script>
 </body>
 </html>

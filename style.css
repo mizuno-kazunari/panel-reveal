@@ -81,3 +81,10 @@ body.dragover #stage { outline: 4px dashed #ffd27a; outline-offset: -4px; }
 
 button.obs { background: #2f7d4f; border-color: #45a56c; }
 ol.note.steps { padding-left: 18px; list-style: decimal; }
+
+.exportmsg { font-size: 12.5px; white-space: pre-line; margin: 6px 0; padding: 8px; border-radius: 6px; background: #2a2e39; line-height: 1.6; }
+.exportmsg.ok { color: #9fe0a0; border: 1px solid #3f7a4f; }
+.exportmsg.err { color: #ffb0b0; border: 1px solid #a04040; }
+#exportLink { display: inline-block; color: #ffd27a; font-size: 12px; }
+#exportLink[hidden], .exportmsg[hidden] { display: none; }
+button:disabled { opacity: .6; cursor: wait; }

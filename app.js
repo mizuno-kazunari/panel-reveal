@@ -96,7 +96,47 @@ function status(msg, warn) { const s = $("status"); if (!s) return; s.textConten
 
 // ---------- persistence ----------
 let saveTimer = null;
-function readStored() { try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } }
+// Large configs (big base image + font) can exceed the localStorage quota (~5MB).
+// Mirror every save into IndexedDB, which has a much larger quota, and remember which copy is newest.
+const IDB_NAME = "panel-reveal", IDB_STORE = "kv", META_KEY = "panel-reveal-meta-v1";
+let idbCache = null; // latest config text known to be in IndexedDB
+function idbOpen() {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error("no idb"));
+    const rq = indexedDB.open(IDB_NAME, 1);
+    rq.onupgradeneeded = () => { rq.result.createObjectStore(IDB_STORE); };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function idbPut(text) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => { const tx = db.transaction(IDB_STORE, "readwrite"); tx.objectStore(IDB_STORE).put(text, KEY); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
+}
+async function idbGet() {
+  const db = await idbOpen();
+  return new Promise((res, rej) => { const rq = db.transaction(IDB_STORE, "readonly").objectStore(IDB_STORE).get(KEY); rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error); });
+}
+function getMeta() { try { return JSON.parse(localStorage.getItem(META_KEY) || "null"); } catch (e) { return null; } }
+function setMeta(m) { try { localStorage.setItem(META_KEY, JSON.stringify(m)); } catch (e) {} }
+let saveSeq = 0;
+function persist(text) {
+  const t = Date.now() * 1000 + (++saveSeq % 1000);
+  let lsOk = false;
+  try { localStorage.setItem(KEY, text); lsOk = true; } catch (e) { try { localStorage.removeItem(KEY); } catch (e2) {} }
+  setMeta({ t, ls: lsOk });
+  const pr = idbPut(text).then(() => { idbCache = text; return true; }).catch(() => false);
+  return pr.then(idbOk => ({ lsOk, idbOk }));
+}
+// newest stored config text (IndexedDB copy if it is newer than localStorage)
+function storedText() {
+  let ls = null; try { ls = localStorage.getItem(KEY); } catch (e) {}
+  const m = getMeta();
+  if (idbCache && m && m.ls === false) return idbCache;
+  if (idbCache && !ls) return idbCache;
+  return ls || idbCache;
+}
+function readStored() { try { const raw = storedText(); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } }
 let resetProgress = new Set();
 // settings page: keep the play progress that the play page saved meanwhile (except cells whose settings changed here)
 function mergedForSave() {
@@ -111,10 +151,13 @@ function mergedForSave() {
 function save(now) {
   clearTimeout(saveTimer);
   const doSave = () => {
-    try { const m = mergedForSave(); localStorage.setItem(KEY, JSON.stringify(m)); if (PAGE === "settings") cfg.progress = m.progress.slice(); hasConfig = true; status("自動保存しました（" + new Date().toLocaleTimeString("ja-JP") + "）"); }
-    catch (e) {
-      status("⚠ ブラウザの保存容量がいっぱいで自動保存できませんでした。画像を小さくするか、「JSONで書き出す」で保存してください。", true);
-    }
+    const m = mergedForSave(); if (PAGE === "settings") cfg.progress = m.progress.slice();
+    const text = JSON.stringify(m);
+    hasConfig = true;
+    persist(text).then(r => {
+      if (r.lsOk || r.idbOk) status("自動保存しました（" + new Date().toLocaleTimeString("ja-JP") + "）" + (r.lsOk ? "" : "（大きいデータ用の保存領域）"));
+      else status("⚠ ブラウザに自動保存できませんでした。「JSONで書き出す」で保存してください。", true);
+    });
   };
   if (now) doSave(); else saveTimer = setTimeout(doSave, 300);
 }
@@ -136,14 +179,27 @@ function loadObs() {
   } catch (err) {}
   if (e.hideControls) document.body.classList.add("nocontrols");
 }
+function applyStoredText(raw) {
+  if (!raw) return false;
+  try { cfg = normalize(JSON.parse(raw)); hasConfig = true; return true; } catch (e) { console.warn(e); return false; }
+}
 function load() {
   if (PAGE === "obs") { loadObs(); return; }
+  try { applyStoredText(localStorage.getItem(KEY)); } catch (e) { console.warn(e); }
+}
+// IndexedDB copy: used when it is newer than localStorage (e.g. localStorage quota was exceeded)
+async function loadIdb() {
+  if (PAGE === "obs") return;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return;
-    const o = JSON.parse(raw);
-    cfg = normalize(o); hasConfig = true;
-  } catch (e) { console.warn(e); }
+    const txt = await idbGet();
+    idbCache = txt;
+    if (!txt) return;
+    const m = getMeta();
+    let ls = null; try { ls = localStorage.getItem(KEY); } catch (e) {}
+    if (txt !== ls && (!ls || (m && m.ls === false))) {
+      if (applyStoredText(txt)) { selected = -1; syncInputs(); build(); updateHint(); }
+    }
+  } catch (e) { /* IndexedDB unavailable */ }
 }
 function normalize(o) {
   const d = defaults();
@@ -388,8 +444,8 @@ function playClick(i) {
   refreshCell(i);
   try {
     const st = readStored(); const n = st ? normalize(st) : cfg;
-    if (n.rows === cfg.rows && n.cols === cfg.cols) { n.progress = cfg.progress.slice(); localStorage.setItem(KEY, JSON.stringify(n)); }
-    else localStorage.setItem(KEY, JSON.stringify(cfg));
+    if (n.rows === cfg.rows && n.cols === cfg.cols) { n.progress = cfg.progress.slice(); persist(JSON.stringify(n)); }
+    else persist(JSON.stringify(cfg));
   } catch (e) { /* ignore */ }
 }
 function pickHitImage(i) { pendingHit = i; const f = $("hitFile"); f.value = ""; f.click(); }
@@ -512,8 +568,10 @@ if (PAGE === "settings") {
   $("sizeVal").oninput = () => { sizeVal = clampInt($("sizeVal").value, 16, 8192, sizeVal); updateObsSize(); saveSizePref(); };
 
   window.addEventListener("storage", (e) => {
-    if (e.key !== KEY || !e.newValue) return;
-    try { const n = normalize(JSON.parse(e.newValue)); cfg.progress = n.progress.slice(); } catch (err) {}
+    if (e.key !== KEY && e.key !== META_KEY) return;
+    const upd = (txt) => { try { const n = normalize(JSON.parse(txt)); cfg.progress = n.progress.slice(); } catch (err) {} };
+    if (e.key === KEY && e.newValue) { upd(e.newValue); return; }
+    idbGet().then(t => { if (t) { idbCache = t; upd(t); } }).catch(() => {});
   });
 }
 
@@ -526,7 +584,7 @@ function importJsonFile(f, cb) {
       if (!o || typeof o !== "object" || (!Array.isArray(o.cells) && !o.rows)) throw new Error("bad");
       cfg = normalize(o); hasConfig = true; ok = true;
       syncInputs(); build();
-      try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) { if (PAGE === "settings") status("⚠ ブラウザの保存容量がいっぱいで自動保存できませんでした。", true); }
+      persist(JSON.stringify(cfg)).then(r => { if (!r.lsOk && !r.idbOk && PAGE === "settings") status("⚠ ブラウザに自動保存できませんでした。", true); });
     } catch (err) { ok = false; }
     if (cb) cb(ok);
   };
@@ -578,7 +636,7 @@ if (PLAYLIKE) {
     if (PAGE !== "obs") syncFromStorage();
     cfg.progress = cfg.cells.map(() => 0); build();
     if (PAGE === "obs") { saveObsProgress(); return; }
-    try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {}
+    persist(JSON.stringify(cfg));
   };
 }
 if (PAGE === "play") {
@@ -596,38 +654,72 @@ if (PAGE === "play") {
     importJsonFile(f, (ok) => { updateHint(); dropMsg(ok ? "設定を読み込みました。" : "JSONファイルを読み込めませんでした。"); });
   });
   window.addEventListener("storage", (e) => {
-    if (e.key !== KEY) return;
-    if (e.newValue === null) { hasConfig = false; cfg = defaults(); build(); updateHint(); return; }
-    try { cfg = normalize(JSON.parse(e.newValue)); hasConfig = true; build(); updateHint(); } catch (err) {}
+    if (e.key !== KEY && e.key !== META_KEY) return;
+    if (e.key === KEY && e.newValue === null && !(getMeta() && getMeta().ls === false)) { hasConfig = false; cfg = defaults(); build(); updateHint(); return; }
+    if (e.key === KEY && e.newValue) { try { cfg = normalize(JSON.parse(e.newValue)); hasConfig = true; build(); updateHint(); } catch (err) {} return; }
+    idbGet().then(t => { if (t) { idbCache = t; try { cfg = normalize(JSON.parse(t)); hasConfig = true; build(); updateHint(); } catch (err) {} } }).catch(() => {});
   });
 }
 
 // ---------- OBS HTML export (settings) ----------
-async function exportObsHtml() {
+function exportMsg(text, kind) {
+  const el = $("exportMsg");
+  if (el) { el.textContent = text; el.className = "exportmsg " + (kind || ""); el.hidden = !text; }
+  status(text, kind === "err");
+}
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
   try {
-    status("OBS用HTMLを書き出しています…");
-    const [css, js, playHtml] = await Promise.all(["style.css", "app.js", "play.html"].map(u => fetch(u, { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error(u); return r.text(); })));
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.rel = "noopener"; a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    return true;
+  } catch (e) {
+    try { window.open(url, "_blank"); return true; } catch (e2) { return false; }
+  }
+}
+async function exportObsHtml() {
+  const btn = $("exportObs");
+  try {
+    if (btn) btn.disabled = true;
+    exportMsg("OBS用HTMLを書き出しています…", "");
+    const bundle = window.__OBS_BUNDLE__;
+    if (!bundle || !bundle.play || !bundle.css || !bundle.js) throw new Error("書き出し用データ（obs-bundle.js）が読み込めていません。ページを再読み込み（Ctrl+F5）してください。");
+    const css = bundle.css, js = bundle.js, playHtml = bundle.play;
     const conf = normalize(mergedForSave());
     conf.progress = conf.cells.map(() => 0);
     const exportId = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
     const embed = { exportId, hideControls: !!($("hideObsControls") && $("hideObsControls").checked), size: obsSize(), config: conf };
-    const json = JSON.stringify(embed).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+    const json = JSON.stringify(embed).replace(/</g, "\\u003c");
     let html = playHtml;
-    html = html.replace(/<link rel="stylesheet" href="style\.css">/, "<style>\n" + css.replace(/<\/style/gi, "<\\/style") + "\nbody.obs, body.obs #stage { background: transparent; }\n</style>");
-    html = html.replace('<body class="play" data-page="play">', '<body class="play obs" data-page="obs">');
-    html = html.replace("<title>パネルめくりボード 本番</title>", "<title>パネルめくりボード OBS用</title>");
+    const put = (str, find, repl) => { const i = str.indexOf(find); if (i < 0) throw new Error("テンプレートの形が想定と違います（" + find + "）"); return str.slice(0, i) + repl + str.slice(i + find.length); };
+    html = put(html, '<link rel="stylesheet" href="style.css">', "<style>\n" + css.replace(/<\/style/gi, "<\\/style") + "\nbody.obs, body.obs #stage { background: transparent; }\n</style>");
+    html = put(html, '<body class="play" data-page="play">', '<body class="play obs" data-page="obs">');
+    html = put(html, "<title>パネルめくりボード 本番</title>", "<title>パネルめくりボード OBS用</title>");
     html = html.replace(/\s*<label class="filebtn" id="loadLabel">[\s\S]*?<\/label>/, "");
     html = html.replace(/\s*<div id="hint">[\s\S]*?<\/div>\s*<div id="dropMsg"><\/div>/, "");
-    html = html.replace('<script src="app.js"><\/script>', '<script>window.__PANEL_REVEAL_EMBEDDED__ = ' + json + ';<\/script>\n<script>\n' + js.replace(/<\/script/gi, "<\\/script") + '\n<\/script>');
-    const blob = new Blob([html], { type: "text/html" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    html = put(html, '<script src="app.js"></script>', '<script>window.__PANEL_REVEAL_EMBEDDED__ = ' + json + ';</script>\n<script>\n' + js.replace(/<\/script/gi, "<\\/script") + '\n</script>');
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
     const d = new Date(), z = (n) => String(n).padStart(2, "0");
-    a.download = "panel-reveal-obs_" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "_" + z(d.getHours()) + z(d.getMinutes()) + ".html";
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const name = "panel-reveal-obs_" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "_" + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + ".html";
+    if (!downloadBlob(blob, name)) throw new Error("ファイルのダウンロードを開始できませんでした。");
     const [w, h] = obsSize();
-    status("OBS用HTMLを書き出しました。OBSのブラウザソースの幅 " + w + " × 高さ " + h + " px に設定してください。");
+    const mb = (blob.size / 1048576).toFixed(1);
+    let warn = "";
+    if (conf.cells.some(c => c.hit && !c.hitImage)) warn += "\n※ 当たり画像が未設定の当たりマスがあります。";
+    exportMsg("✅ 書き出しました：" + name + "（" + mb + " MB）\nダウンロードフォルダを確認してください。OBSのブラウザソースは 幅 " + w + " × 高さ " + h + " px です。" + warn, "ok");
+    const link = $("exportLink");
+    if (link) { link.hidden = false; link.href = URL.createObjectURL(blob); link.download = name; }
   } catch (e) {
-    status("⚠ OBS用HTMLを書き出せませんでした。設定ページを再読み込みしてからもう一度お試しください。", true);
+    console.error(e);
+    const msg = "⚠ OBS用HTMLを書き出せませんでした：" + (e && e.message ? e.message : String(e));
+    exportMsg(msg, "err");
+    try { alert(msg); } catch (e2) {}
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 if (PAGE === "settings" && $("exportObs")) $("exportObs").onclick = exportObsHtml;
@@ -649,5 +741,6 @@ function syncInputs() {
 window.addEventListener("resize", () => layout());
 if (PAGE === "settings") loadSizePref();
 load(); syncInputs(); build(); updateHint();
+loadIdb();
 window.__panelReveal = { get cfg() { return cfg; }, get geo() { return geo; } };
 })();
