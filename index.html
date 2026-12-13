@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>パネルめくりボード</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="edit">
+<div id="app">
+  <aside id="sidebar">
+    <h1>パネルめくりボード</h1>
+
+    <section>
+      <h2>1. 下地画像</h2>
+      <label class="filebtn">下地画像を選ぶ<input type="file" id="baseFile" accept="image/*"></label>
+      <button id="clearBase" class="small">下地画像を外す</button>
+      <label class="row">下地がない時の形
+        <select id="aspect">
+          <option value="16:9">16:9（横長）</option>
+          <option value="9:16">9:16（縦長）</option>
+          <option value="4:3">4:3</option>
+          <option value="1:1">1:1</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>2. 分割</h2>
+      <div class="row">
+        <label>縦（行） <input type="number" id="rows" min="1" max="40" value="5"></label>
+        <label>横（列） <input type="number" id="cols" min="1" max="40" value="7"></label>
+      </div>
+      <label class="row">すき間の太さ <input type="range" id="gap" min="0" max="20" value="4"><span id="gapVal">4</span></label>
+      <label class="row">すき間の色 <input type="color" id="gapColor" value="#ffffff"></label>
+      <button id="applyGrid">この分割で作り直す</button>
+      <p class="note">分割を作り直すと、マスの種類と当たり設定はリセットされます。</p>
+    </section>
+
+    <section>
+      <h2>3. パネルの見た目</h2>
+      <label class="filebtn">パネル画像を選ぶ<input type="file" id="panelFile" accept="image/*"></label>
+      <button id="clearPanel" class="small">標準（すりガラス）に戻す</button>
+      <label class="row">画像の並べ方
+        <select id="panelFit">
+          <option value="cover">ボード全体に1枚</option>
+          <option value="tile">マスごとに1枚</option>
+        </select>
+      </label>
+    </section>
+
+    <section>
+      <h2>4. マスの設定</h2>
+      <div class="tools" id="tools">
+        <label><input type="radio" name="tool" value="durable"> 左クリック：耐久の切替（1回⇄2回）</label>
+        <label><input type="radio" name="tool" value="hit" checked> 左クリック：当たりの設定・画像</label>
+      </div>
+      <ul class="note">
+        <li>左クリック：上で選んだ道具を使う</li>
+        <li>右クリック：もう片方の道具を使う（どのマスでも可）</li>
+        <li>当たりのマスを左クリックすると、当たり画像を選べます（道具が「当たり」の時）</li>
+      </ul>
+      <div class="bulk">
+        <button data-bulk="normal">全部1回で開く</button>
+        <button data-bulk="durable">全部耐久2回</button>
+        <button data-bulk="clearhit">当たりを全部外す</button>
+      </div>
+      <div id="cellInfo" class="cellinfo">マスをクリックすると、ここに設定が出ます。</div>
+    </section>
+
+    <section>
+      <h2>5. 保存</h2>
+      <div class="bulk">
+        <button id="exportBtn">JSONで書き出す</button>
+        <label class="filebtn">JSONを読み込む<input type="file" id="importFile" accept="application/json,.json"></label>
+      </div>
+      <p class="note">設定と画像はこのブラウザに自動保存されます。画像はどこにもアップロードされません。</p>
+      <button id="resetAll" class="small danger">すべて初期状態に戻す</button>
+    </section>
+
+    <button id="toPlay" class="primary">▶ 本番モードへ</button>
+    <p id="status" class="status"></p>
+  </aside>
+
+  <main id="stage">
+    <div id="board">
+      <div id="baseLayer"></div>
+      <div id="hitLayer"></div>
+      <div id="panelLayer"></div>
+      <div id="badgeLayer"></div>
+    </div>
+    <div id="playControls">
+      <button id="closeAll">全部閉じる</button>
+      <button id="toEdit">⚙ 設定モード</button>
+    </div>
+  </main>
+</div>
+<input type="file" id="hitFile" accept="image/*" hidden>
+<script src="app.js"></script>
+</body>
+</html>
