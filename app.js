@@ -80,8 +80,9 @@ document.documentElement.style.setProperty("--glass", 'url("' + makeGlass() + '"
 function freshCells(n) { return Array.from({ length: n }, () => ({ durable: false, hit: false, hitImage: null })); }
 function defaults() { return { rows: 5, cols: 7, gap: 4, gapColor: "#ffffff", base: null, baseW: 0, baseH: 0, aspect: "16:9", panel: null, panelFit: "cover", panelStyle: "color", panelColor: "#3a3d42", showNumbers: true, numberColor: "#ffffff", numberScale: 50, fontFamily: "", fontData: null, fontName: "", fontBold: false, outlineColor: "#000000", outlineWidth: 0, cells: freshCells(35), progress: [] }; }
 let cfg = defaults();
-const PAGE = document.body.dataset.page === "play" ? "play" : "settings";
-let mode = PAGE === "play" ? "play" : "edit";
+const PAGE = ["play", "obs"].includes(document.body.dataset.page) ? document.body.dataset.page : "settings";
+const PLAYLIKE = PAGE === "play" || PAGE === "obs";
+let mode = PLAYLIKE ? "play" : "edit";
 let hasConfig = false;
 let selected = -1;
 let pendingHit = -1;
@@ -117,7 +118,26 @@ function save(now) {
   };
   if (now) doSave(); else saveTimer = setTimeout(doSave, 300);
 }
+// OBS export: embedded config is the source of truth; only progress is stored, keyed by the export id
+const EMBED = window.__PANEL_REVEAL_EMBEDDED__ || null;
+let OBS_PKEY = null;
+function hashStr(str) { let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x5bd1e995; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822519); } return (h1 >>> 0).toString(16) + (h2 >>> 0).toString(16); }
+function saveObsProgress() { if (!OBS_PKEY) return; try { localStorage.setItem(OBS_PKEY, JSON.stringify(cfg.progress)); } catch (e) {} }
+function loadObs() {
+  const e = EMBED || {};
+  cfg = normalize(e.config || {}); hasConfig = true;
+  const id = e.exportId || hashStr(JSON.stringify(e.config || {}));
+  OBS_PKEY = "panel-reveal-obs-progress-" + id;
+  try {
+    const p = JSON.parse(localStorage.getItem(OBS_PKEY) || "null");
+    if (Array.isArray(p)) cfg.progress = cfg.cells.map((_, i) => clampInt(p[i], 0, 2, 0));
+    // tidy old progress entries from earlier exports
+    for (let k = localStorage.length - 1; k >= 0; k--) { const key = localStorage.key(k); if (key && key.indexOf("panel-reveal-obs-progress-") === 0 && key !== OBS_PKEY) localStorage.removeItem(key); }
+  } catch (err) {}
+  if (e.hideControls) document.body.classList.add("nocontrols");
+}
 function load() {
+  if (PAGE === "obs") { loadObs(); return; }
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return;
@@ -352,6 +372,14 @@ function syncFromStorage() {
   return changedShape;
 }
 function playClick(i) {
+  if (PAGE === "obs") {
+    if (!cfg.cells[i]) return;
+    const c0 = cfg.cells[i], need0 = c0.durable ? 2 : 1;
+    if ((cfg.progress[i] || 0) >= need0) return;
+    cfg.progress[i] = (cfg.progress[i] || 0) + 1;
+    refreshCell(i); saveObsProgress();
+    return;
+  }
   if (syncFromStorage() || $("panelLayer").children.length !== cfg.cells.length) { build(); updateHint(); }
   if (!cfg.cells[i]) return;
   const c = cfg.cells[i], need = c.durable ? 2 : 1;
@@ -543,14 +571,17 @@ async function copyText(t, ok) {
 function updateHint() { if (PAGE === "play") document.body.classList.toggle("noconfig", !hasConfig); }
 let dropTimer = null;
 function dropMsg(t) { const el = $("dropMsg"); if (!el) return; el.textContent = t; el.style.display = "block"; clearTimeout(dropTimer); dropTimer = setTimeout(() => { el.style.display = "none"; }, 3000); }
-if (PAGE === "play") {
+if (PLAYLIKE) {
   const q = new URLSearchParams(location.search);
   if (q.get("controls") === "0") document.body.classList.add("nocontrols");
   $("closeAll").onclick = () => {
-    syncFromStorage();
+    if (PAGE !== "obs") syncFromStorage();
     cfg.progress = cfg.cells.map(() => 0); build();
+    if (PAGE === "obs") { saveObsProgress(); return; }
     try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {}
   };
+}
+if (PAGE === "play") {
   $("playImport").addEventListener("change", (e) => {
     const f = e.target.files[0]; if (!f) return;
     importJsonFile(f, (ok) => { updateHint(); dropMsg(ok ? "設定を読み込みました。" : "JSONを読み込めませんでした。"); });
@@ -570,6 +601,36 @@ if (PAGE === "play") {
     try { cfg = normalize(JSON.parse(e.newValue)); hasConfig = true; build(); updateHint(); } catch (err) {}
   });
 }
+
+// ---------- OBS HTML export (settings) ----------
+async function exportObsHtml() {
+  try {
+    status("OBS用HTMLを書き出しています…");
+    const [css, js, playHtml] = await Promise.all(["style.css", "app.js", "play.html"].map(u => fetch(u, { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error(u); return r.text(); })));
+    const conf = normalize(mergedForSave());
+    conf.progress = conf.cells.map(() => 0);
+    const exportId = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+    const embed = { exportId, hideControls: !!($("hideObsControls") && $("hideObsControls").checked), size: obsSize(), config: conf };
+    const json = JSON.stringify(embed).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+    let html = playHtml;
+    html = html.replace(/<link rel="stylesheet" href="style\.css">/, "<style>\n" + css.replace(/<\/style/gi, "<\\/style") + "\nbody.obs, body.obs #stage { background: transparent; }\n</style>");
+    html = html.replace('<body class="play" data-page="play">', '<body class="play obs" data-page="obs">');
+    html = html.replace("<title>パネルめくりボード 本番</title>", "<title>パネルめくりボード OBS用</title>");
+    html = html.replace(/\s*<label class="filebtn" id="loadLabel">[\s\S]*?<\/label>/, "");
+    html = html.replace(/\s*<div id="hint">[\s\S]*?<\/div>\s*<div id="dropMsg"><\/div>/, "");
+    html = html.replace('<script src="app.js"><\/script>', '<script>window.__PANEL_REVEAL_EMBEDDED__ = ' + json + ';<\/script>\n<script>\n' + js.replace(/<\/script/gi, "<\\/script") + '\n<\/script>');
+    const blob = new Blob([html], { type: "text/html" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    const d = new Date(), z = (n) => String(n).padStart(2, "0");
+    a.download = "panel-reveal-obs_" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "_" + z(d.getHours()) + z(d.getMinutes()) + ".html";
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const [w, h] = obsSize();
+    status("OBS用HTMLを書き出しました。OBSのブラウザソースの幅 " + w + " × 高さ " + h + " px に設定してください。");
+  } catch (e) {
+    status("⚠ OBS用HTMLを書き出せませんでした。設定ページを再読み込みしてからもう一度お試しください。", true);
+  }
+}
+if (PAGE === "settings" && $("exportObs")) $("exportObs").onclick = exportObsHtml;
 
 function syncInputs() {
   if (PAGE !== "settings") return;

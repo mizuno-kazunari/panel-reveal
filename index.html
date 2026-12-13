@@ -131,10 +131,21 @@
       </label>
       <p class="obssize">幅 <b id="obsW">1920</b> × 高さ <b id="obsH">1080</b> px <button id="copySize" class="small">サイズをコピー</button></p>
       <p class="note" id="obsNote"></p>
+
+      <h2 style="margin-top:12px">OBS用ファイル（ローカルファイル）</h2>
+      <button id="exportObs" class="primary obs">⬇ OBS用HTMLを書き出す</button>
+      <label class="row"><input type="checkbox" id="hideObsControls"> 書き出すファイルの「全部閉じる」を隠す</label>
+      <ol class="note steps">
+        <li>書き出したHTMLファイルをOBSのブラウザソースで「ローカルファイル」にチェックを入れて選びます。</li>
+        <li>幅・高さは上のおすすめサイズにします。</li>
+        <li>パネルをクリックするときは、ブラウザソースの「対話」を開いてクリックします。</li>
+        <li>設定を変えて書き出し直したら、OBSのソースのプロパティで「現在のページのキャッシュを更新」を押すか、ファイルを選び直します。</li>
+      </ol>
+
+      <h2 style="margin-top:12px">ブラウザで使う場合</h2>
       <ul class="note">
         <li>同じブラウザで開いた本番ページには、ここでの変更がすぐに反映されます。</li>
-        <li>OBSのブラウザソースはChromeとは保存場所が別なので、Chromeの設定は自動では届きません。「JSONで書き出す」で保存したファイルを、OBSの「対話」ウィンドウで本番ページにドラッグ＆ドロップするか、左下の「読み込み」から選んでください。</li>
-        <li>OBSの中でパネルをクリックするにも「対話」ウィンドウが必要です。Chromeで開いた本番ページのウィンドウをOBSで取り込む方法もあります。</li>
+        <li>OBSの中でパネルをクリックするには「対話」ウィンドウが必要です。Chromeで開いた本番ページのウィンドウをOBSで取り込む方法もあります。</li>
       </ul>
     </section>
     <p id="status" class="status"></p>

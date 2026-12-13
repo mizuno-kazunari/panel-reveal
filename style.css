@@ -72,8 +72,12 @@ body.play .panel { cursor: default; }
 #hint p { margin: 4px 0; }
 #hint .sub { font-size: 12px; color: #a9adba; }
 body.play.noconfig #hint { display: block; }
+body.play.noconfig #board { visibility: hidden; }
 #dropMsg { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 6px 14px; border-radius: 8px; background: rgba(20,22,28,.85); color: #fff; font-size: 14px; display: none; pointer-events: none; }
 body.dragover #stage { outline: 4px dashed #ffd27a; outline-offset: -4px; }
 
 .num { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; pointer-events: none; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .crack { z-index: 1; }
+
+button.obs { background: #2f7d4f; border-color: #45a56c; }
+ol.note.steps { padding-left: 18px; list-style: decimal; }
